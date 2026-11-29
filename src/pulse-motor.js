@@ -76,9 +76,14 @@ export class PulseMotor {
       // The assembly worker checks fresh door/bolt state and its durable intent.
       // No raw input listener can pulse a relay by merely publishing a state.
       await beforeWrite();
-      const started = this.clock.now();
+      let started = this.clock.now();
       try {
-        await this.relay.write(true, { beforeWrite: () => requireValue(!this.stopped, 'operation_interrupted') }); // Exactly one ON attempt, including ambiguous outcomes.
+        await this.relay.write(true, { beforeWrite: async () => {
+          requireValue(!this.stopped, 'operation_interrupted');
+          await beforeWrite(); // Recheck after the relay driver's identity/network reads.
+          requireValue(!this.stopped, 'operation_interrupted');
+          started = this.clock.now(); // Preparation must not consume the ON interval.
+        } }); // Exactly one ON attempt, including ambiguous outcomes.
         await Promise.race([this.clock.sleep(Math.max(0, (command === 'close' ? this.closePulseMs : this.openPulseMs) - (this.clock.now() - started))), this.cancelled]);
         requireValue(!this.stopped, 'operation_interrupted');
       } finally {

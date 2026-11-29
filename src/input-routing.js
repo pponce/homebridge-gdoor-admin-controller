@@ -65,6 +65,10 @@ export class InputRouter {
   context(inputId) {
     const profile = this.profiles.get(inputId); const state = this.engine.snapshot();
     const relayRecovery = profile?.allowDuringOpenerLockout === true && ['button', 'keypad'].includes(profile?.source.kind) && this.engine.physicalLockoutRecovery?.(profile.motorPath);
+    const movementRecovery = ['button', 'keypad'].includes(profile?.source.kind) && ['toggle', 'close', 'keypad'].includes(profile?.action) &&
+      this.engine.physicalMovementRecovery?.(profile.motorPath, profile.allowDuringOpenerLockout === true);
+    if (movementRecovery && !this.inhibited?.() && !state.busy && this.activeInput === null && !this.engine.stopped)
+      return { epoch: this.epoch, eligible: Boolean(profile.enabled), mode: 'recovery' };
     const healthy = !this.inhibited?.() && (this.engine.initialized && !state.fault || relayRecovery) && !state.reconciling && !this.engine.stopped;
     const idle = healthy && !state.busy && this.activeInput === null && (['open', 'closed'].includes(state.phase) || state.phase === 'stopped-estimated' && this.engine.partialOwner === inputId);
     const interrupt = healthy && state.busy && this.activeInput === inputId && profile?.busyBehavior === 'interrupt' &&
@@ -92,6 +96,8 @@ export class InputRouter {
       return { accepted: false, reason: 'input_trigger_mismatch' };
     }
     if (profile.source.kind === 'keypad' && value === 'accepted-disarm' && alarmDisarmed !== true) return { accepted: false, reason: 'keypad_outcome_ineligible' };
+    const notClosedOnly = profile.source.kind === 'keypad' && value === 'rejected';
+    if (notClosedOnly && this.engine.snapshot().door === 'closed') return { accepted: false, reason: 'keypad_pin_required' };
     if (current.mode === 'interrupt') return { accepted: this.engine.requestInterruption() === true, reason: 'interruption_requested' };
     let command = profile.action;
     if (command === 'keypad') {
@@ -104,8 +110,10 @@ export class InputRouter {
       else return { accepted: false, reason: 'keypad_outcome_ineligible' };
     }
     if (command === 'toggle') command = this.engine.snapshot().phase === 'closed' ? 'open' : 'close';
+    if (current.mode === 'recovery') command = 'close';
     const timing = Object.fromEntries(Object.entries(profile.timing).map(([key, seconds]) => [timingMap[key], seconds * 1000]));
-    return this.run(command, { motorPath: profile.motorPath, timing, interruption: profile.busyBehavior === 'interrupt', owner: inputId, physicalInput: ['button', 'keypad'].includes(profile.source.kind), allowDuringOpenerLockout: profile.allowDuringOpenerLockout === true }, inputId);
+    return this.run(command, { motorPath: profile.motorPath, timing, interruption: profile.busyBehavior === 'interrupt', owner: inputId, physicalInput: ['button', 'keypad'].includes(profile.source.kind), allowDuringOpenerLockout: profile.allowDuringOpenerLockout === true,
+      movementRecovery: current.mode === 'recovery', notClosedOnly }, inputId);
   }
   async builtin(source, command) {
     requireValue(['homekit', 'virtual-keypad'].includes(source) && ['open', 'close'].includes(command), 'builtin_input_invalid');

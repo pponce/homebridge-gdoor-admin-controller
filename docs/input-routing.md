@@ -80,3 +80,7 @@ The owner explicitly selected this as an optional interruption feature and accep
 Devices contains the garage opener/state source, separate bolt, and additional opener relays (direct deCONZ or Homebridge switch mappings). Controls contains buttons, physical keypads and Homebridge event sources that request coordinated operation; HomeKit/virtual keypad routes are explained there. A device actuates or reports one component, while a control requests the assembly worker's combined sequence.
 
 During movement is configured once on the opener relay and applied to linked toggle controls. Existing divergent policies are preserved with an explicit reconciliation action under Devices. New/rerouted toggle controls inherit by materializing the device setting into their stored profile. Dedicated open/close controls ignore mid-movement commands. Keypad PIN behavior remains a separate authorization opt-in and requires device support. No arbitrary Homebridge garage service is assumed to provide a stop command.
+
+## Physical recovery admission
+
+A fresh physical button or keypad event may enter the [manual recovery](manual-recovery.md) path after an eligible movement failure. Rejected keypad outcomes are ignored at confirmed closure and rechecked before unlock/motor writes. Retry retains the selected relay, event receipts, enrollment checks and one-worker ownership. Each attempt issues one pulse and waits for stable closure or Movement timeout; busy events are not queued. Full-open feedback provides endpoint evidence without automatically issuing a command.

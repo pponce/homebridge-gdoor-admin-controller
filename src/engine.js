@@ -54,6 +54,19 @@ export class MovementEngine {
       this.state.closedObservedDuringFault === true && !this.state.unavailable &&
       (this.state.fault === 'door_blocked' || movementFailures.has(this.state.fault));
   }
+  physicalMovementRecovery(motorPath, allowLockout = false) {
+    // Preliminary eligibility only. Admission and every actuator callback read
+    // devices again; idle poll timing must not make button eligibility flicker.
+    return movementFailures.has(this.state.fault) && !this.state.unavailable && !this.state.reconciling &&
+      !this.stopped &&
+      this.feedback.closing === 'sensor' && this.motorPaths.get(motorPath)?.capabilities?.pulse === true &&
+      ['open', 'not-closed'].includes(this.sample?.door) &&
+      ['closed-sensor', 'open-sensor', 'position-sensors'].includes(this.sample?.evidence) &&
+      !this.sample.obstruction && (!this.sample.blocked || allowLockout && this.lockoutMotorPaths.has(motorPath) && lockoutOnly(this.sample));
+  }
+  requireNotClosed(sample) {
+    if (this.notClosedOnly && sample.door === 'closed') throw new Fault('keypad_closed');
+  }
   update(changes) { Object.assign(this.state, changes); this.publish(this.snapshot()); }
   checkRunning() {
     requireValue(!this.stopped, 'operation_interrupted');
@@ -316,7 +329,10 @@ export class MovementEngine {
     // For zero-wait closing, acknowledge one OFF command when needed, then
     // monitor its outcome during travel. Never invent an OFF observation.
     if (sample.locked !== false) {
-      settlingAt = retractionRequestedAt = await this.writeBolt(false);
+      settlingAt = retractionRequestedAt = await this.writeBolt(false, async () => {
+        this.checkRunning();
+        if (this.notClosedOnly) this.requireNotClosed(await this.read());
+      });
     }
     if (!closing || settling > 0 && sample.locked !== false || this.bolt.capabilities?.separateRelays) {
       await this.wait(s => this.isRetracted(s), this.timing.boltTimeoutMs, 'bolt_retract_timeout');
@@ -327,13 +343,15 @@ export class MovementEngine {
     return { sample: this.sample, at: this.sampledAt, retractionRequestedAt };
   }
 
-  async execute(command, { motorPath = 'primary', timing = {}, interruption = false, owner = null, physicalInput = false, allowDuringOpenerLockout = false } = {}) {
+  async execute(command, { motorPath = 'primary', timing = {}, interruption = false, owner = null, physicalInput = false, allowDuringOpenerLockout = false, movementRecovery = false, notClosedOnly = false } = {}) {
     requireValue(['open', 'close', 'unlock', 'lock', 'observed-close'].includes(command), 'command_invalid');
     requireValue(this.boltControlEnabled || ['open', 'close'].includes(command), 'bolt_control_disabled');
     requireValue(!this.busy, 'controller_busy');
     const relayOperation = physicalInput === true && allowDuringOpenerLockout === true && this.lockoutMotorPaths.has(motorPath) && ['open', 'close'].includes(command) && this.motorPaths.get(motorPath)?.capabilities?.pulse === true;
     const recovery = relayOperation && this.physicalLockoutRecovery(motorPath);
-    requireValue((this.initialized && !this.state.fault || recovery) && !this.stopped, 'engine_unavailable');
+    const retry = movementRecovery === true && physicalInput === true && command === 'close' && this.physicalMovementRecovery(motorPath, allowDuringOpenerLockout);
+    requireValue(!movementRecovery || retry, 'engine_unavailable');
+    requireValue((this.initialized && !this.state.fault || recovery || retry) && !this.stopped, 'engine_unavailable');
     requireValue(this.acceptsFreshCommand(command, motorPath), 'controller_observing_movement');
     requireValue(command !== 'observed-close' || !this.state.externalUnlockOverride, 'manual_unlock_override');
     requireValue(this.motorPaths.has(motorPath), 'motor_path_unavailable');
@@ -347,13 +365,15 @@ export class MovementEngine {
       this.feedback.closing === 'sensor',
       'interruption_not_supported');
     const previousTiming = this.timing;
+    const previousFault = { fault: this.state.fault, faultAt: this.state.faultAt, initialized: this.initialized };
     this.busy = true; // Claim ownership synchronously, before any await.
+    this.notClosedOnly = notClosedOnly === true || retry;
     this.interruptionOperation = interruption; this.operationOwner = owner; this.autoClosePending = false;
     this.motor = selected; this.physicalRelayOperation = relayOperation; this.timing = { ...this.timing, ...timing };
     try {
       if (this.observation) await this.observation;
       this.checkRunning();
-      requireValue(this.initialized && !this.state.fault || relayOperation && this.physicalLockoutRecovery(motorPath), this.state.fault ?? 'engine_unavailable');
+      requireValue(this.initialized && !this.state.fault || relayOperation && this.physicalLockoutRecovery(motorPath) || retry && this.physicalMovementRecovery(motorPath, allowDuringOpenerLockout), this.state.fault ?? 'engine_unavailable');
       this.autoClosePending = false;
       if (recovery) {
         const fresh = await this.read();
@@ -361,11 +381,15 @@ export class MovementEngine {
         this.initialized = true;
         this.update({ fault: null, faultAt: null, inferredObstruction: false, closedObservedDuringFault: false, phase: 'closed' });
       }
+      if (this.notClosedOnly) this.requireNotClosed(await this.read());
       await this.journal.write({ inProgress: true, fault: false }); // Durable intent before any actuator request.
       this.update({ reconciling: false, externalUnlockOverride: command === 'unlock', target: command === 'open' ? 'open' : command === 'close' ? 'closed' : this.state.target });
       const sample = await this.read();
+      this.requireNotClosed(sample);
       requireValue(!['opening', 'closing'].includes(sample.door), 'external_movement');
-      if (command === 'unlock') {
+      if (retry) {
+        await this.retryPhysicalMovement(sample);
+      } else if (command === 'unlock') {
         const at = await this.writeBolt(false);
         await this.wait(s => this.isRetracted(s), this.timing.boltTimeoutMs, 'bolt_retract_timeout');
         await this.settleBolt(at, this.timing.openRetractSettleMs, s => this.isRetracted(s), 'bolt_retract_confirmation_lost');
@@ -388,10 +412,19 @@ export class MovementEngine {
       this.checkRunning();
       await this.journal.write({ inProgress: Boolean(this.partialOwner), fault: false });
     } catch (error) {
-      this.bolt?.invalidate?.();
+      if (code(error) !== 'keypad_closed') this.bolt?.invalidate?.();
       try { await this.finishBoltPulse(); } catch (cleanupError) {
-        // An unresolved OFF must remain a fault even during shutdown.
-        if (code(cleanupError) === 'bolt_relay_release_unconfirmed') error = cleanupError;
+        // Cancellation cannot hide a failed relay release.
+        if (code(error) === 'keypad_closed' || code(cleanupError) === 'bolt_relay_release_unconfirmed') error = cleanupError;
+      }
+      if (code(error) === 'keypad_closed') {
+        // Closure won the race. Never turn a rejected keypad outcome into an
+        // opening/unlock request, nor erase an unrelated pre-existing fault.
+        try { await this.journal.write(previousFault.fault ? { inProgress: false, fault: true, reason: previousFault.fault, at: previousFault.faultAt } : { inProgress: false, fault: false }); }
+        catch { await this.fail('journal_write_failed'); return this.snapshot(); }
+        this.initialized = previousFault.initialized;
+        this.update({ phase: previousFault.fault ? 'fault' : 'closed', target: 'closed', fault: previousFault.fault, faultAt: previousFault.faultAt });
+        return this.snapshot();
       }
       if (this.stopped && (code(error) === 'operation_interrupted' || retryableRead(code(error)))) {
         // The durable intent already exists. A routine shutdown keeps enablement
@@ -400,7 +433,7 @@ export class MovementEngine {
         this.update({ phase: 'position-unknown', reconciling: true, openEstimated: false, closeEstimated: false });
       } else await this.fail(code(error));
     }
-    finally { this.boltOperation = null; this.admitInterruption(false); this.interruptionOperation = false; this.operationOwner = null; this.physicalRelayOperation = false; this.motor = this.door; this.timing = previousTiming; this.busy = false; }
+    finally { this.boltOperation = null; this.notClosedOnly = false; this.admitInterruption(false); this.interruptionOperation = false; this.operationOwner = null; this.physicalRelayOperation = false; this.motor = this.door; this.timing = previousTiming; this.busy = false; }
     return this.snapshot();
   }
 
@@ -410,11 +443,39 @@ export class MovementEngine {
       const age = checked ? this.clock.now() - checked.at : Infinity;
       // Reuse closing's initial check while recent; slow adapter preparation
       // must re-read instead of acting on an indefinitely old OFF observation.
-      const fresh = command === 'close' && checked && age >= 0 && age <= commandSampleMaxAgeMs ? checked.sample : await this.read();
+      const fresh = !this.notClosedOnly && command === 'close' && checked && age >= 0 && age <= commandSampleMaxAgeMs ? checked.sample : await this.read();
+      this.requireNotClosed(fresh);
       const retracting = command === 'close' && this.timing.closeRetractSettleMs === 0 && checked?.retractionRequestedAt != null &&
         this.clock.now() - checked.retractionRequestedAt < this.timing.boltTimeoutMs;
       requireValue((this.isRetracted(fresh) || retracting) && (command === 'open' ? fresh.door === 'closed' : ['open', 'not-closed'].includes(fresh.door)), 'motor_precondition_lost');
     } });
+  }
+
+  async retryPhysicalMovement(sample) {
+    // A fresh physical request authorizes one pulse, never a direction estimate
+    // or an automatic retry. Full-open feedback supplies position, not consent.
+    this.admitInterruption(false);
+    this.update({ phase: 'position-unknown', target: 'closed', openEstimated: false, closeEstimated: false });
+    await this.retract(false, sample); // No zero-wait close shortcut with unknown direction.
+    await this.finishBoltPulse();
+    await this.motorCommand('close');
+    const deadline = this.clock.now() + this.timing.motionTimeoutMs;
+    for (;;) {
+      const fresh = await this.read();
+      requireValue(this.isRetracted(fresh), 'bolt_retract_confirmation_lost');
+      if (fresh.door === 'closed' && fresh.evidence === 'closed-sensor') {
+        await this.confirmClosed(deadline);
+        await this.extend(false);
+        this.initialized = true;
+        this.update({ phase: 'closed', target: 'closed', fault: null, faultAt: null, inferredObstruction: false,
+          closedObservedDuringFault: false, openEstimated: false, closeEstimated: false });
+        return;
+      }
+      requireValue(['open', 'not-closed'].includes(fresh.door), 'external_movement');
+      this.update({ phase: fresh.door === 'open' ? 'open' : 'position-unknown' });
+      requireValue(this.clock.now() < deadline, 'interrupted_travel_timeout');
+      await this.clock.sleep(Math.min(this.timing.pollMs, deadline - this.clock.now()));
+    }
   }
 
   async open() {

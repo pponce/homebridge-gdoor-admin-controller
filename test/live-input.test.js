@@ -44,3 +44,36 @@ test('real deCONZ WebSocket event drives its selected relay, while virtual keypa
  now+=200;hw.emit('4',1002);await until(()=>runtime.entry(p.id).engine.state.phase==='open'&&!runtime.entry(p.id).engine.busy);
  assert.deepEqual(hw.state.writes.slice(11),[['bolt',false],['motor',true],['motor',false]]);
 });
+
+test('live keypad rejection retries a movement fault but cannot operate the subsequently closed door', async t => {
+ const example=JSON.parse(await readFile(new URL('../examples/input-routing-config.json',import.meta.url),'utf8'));
+ const p=example.controllers[0];p.inputs=p.inputs.slice(0,2);
+ for(const i of p.inputs){i.rearmSeconds=0;i.timing={};i.busyBehavior='drop';}
+ p.motorPaths[0].openPulseSeconds=.1;p.motorPaths[0].closePulseSeconds=.1;
+ Object.assign(p.feedback,{openingSeconds:1,closedStableSeconds:0,boltSettleSeconds:0});
+ p.timing={openRetractSettleSeconds:0,closeRetractSettleSeconds:0,idlePollSeconds:30};
+ const hw=await hardwareFixture(p),storagePath=await mkdtemp(path.join(os.tmpdir(),'coordinator-retry-live-'));
+ await loadIdentity(storagePath);let now=0;
+ const runtime=new CoordinatorRuntime({storagePath,configuration:{controllers:[hw.config]},credentials:async()=>hw.credentials,
+  clock:{now:()=>now,wall:()=>Date.now(),sleep:async ms=>{now+=ms;}}});
+ t.after(async()=>{await runtime.stop();await hw.close();await rm(storagePath,{recursive:true,force:true});});
+ await runtime.start();await runtime.commission(p.id,{revision:1,previousControllerStopped:true,physicalSetupReviewed:true});
+ const entry=runtime.entry(p.id),engine=entry.engine;
+ hw.state.closed=false;hw.state.locked=false;await engine.observe();engine.update({target:'closed'});
+ await engine.fail('interrupted_travel_timeout');
+ assert.equal(runtime.status(p.id).health.title,'Manual retry available');
+ const listener=entry.listeners.find(l=>l.profile.id==='physical-keypad');
+ await until(()=>listener.ready&&!listener.checking&&listener.contextKey===listener.context());
+ const count=hw.state.writes.length;hw.emit('8','invalid_code');
+ await until(()=>engine.state.phase==='closed'&&!engine.busy&&!engine.state.fault);
+ assert.deepEqual(hw.state.writes.slice(count),[['motor',true],['motor',false],['bolt',true]]);
+ assert.equal(runtime.state.faults[p.id].reason,'interrupted_travel_timeout');
+ await until(()=>listener.ready&&!listener.checking&&listener.contextKey===listener.context());
+ const sequence=listener.sequence,closedCount=hw.state.writes.length;
+ hw.emit('8','invalid_code');await until(()=>listener.sequence>sequence&&!listener.handling);
+ assert.equal(hw.state.writes.length,closedCount);
+ // Global storage holds must also inhibit the new physical admission path.
+ hw.state.closed=false;hw.state.locked=false;await engine.observe();engine.update({target:'closed'});
+ await engine.fail('interrupted_travel_timeout');runtime.storageFault=true;
+ assert.equal(entry.router.context('physical-keypad').eligible,false);
+});

@@ -78,7 +78,7 @@ The exception requires `lockout=true`, `disabled=false`, and a configured pulse 
 
 Fresh one-use input receipts, listener rearming, configured timing, keypad disarm verification, worker ownership, motor identity/idle verification, known start/direction and bolt retraction/settling checks remain. A disabled opener, adapter obstruction, generic undifferentiated block, maintenance/restart hold, storage failure, identity mismatch or unresolved bolt contradiction is not bypassed. There is no queued press or automatic retry.
 
-Idle initialization and observation retain a lockout-only condition independently instead of making it a global fault. If a prior movement or lockout fault already holds the engine, a new physical pulse operation may recover only after fresh stable **closed-sensor** feedback and only for these faults: `door_blocked`, `door_open_timeout`, `door_close_timeout`, `closed_confirmation_timeout`, `interrupted_travel_timeout`, `open_reversed`, `close_reversed`. Other faults never qualify. The command rereads the devices before clearing the eligible fault or operating an output. Not-closed with uncertain direction does not qualify for a recovery toggle.
+Idle initialization and observation retain a lockout-only condition independently instead of making it a global fault. If a prior movement or lockout fault already holds the engine, a new physical pulse operation may recover only after fresh stable **closed-sensor** feedback and only for these faults: `door_blocked`, `door_open_timeout`, `door_close_timeout`, `closed_confirmation_timeout`, `interrupted_travel_timeout`, `open_reversed`, `close_reversed`. Other faults never qualify. The command rereads the devices before clearing the eligible fault or operating an output. Not-closed movement failures use the separate [manual recovery path](manual-recovery.md), which requires a fresh physical action and does not claim a known direction.
 
 The fresh physical request is a new operation, not a replay of the failed one. Opening still retracts and verifies the bolt first. The existing configured zero-wait closing policy is retained; this release does not change its checks.
 
@@ -110,7 +110,7 @@ HomeKit defines CurrentDoorState Stopped (4) as stationary and neither fully ope
 | User reverses using an unobserved OEM control | Indistinguishable from other unexpected movement using closed-only feedback; no invented direction. Same timeout/observation rules apply. |
 | Original configured input interrupts its own active pulse operation | Existing same-input stop/reverse logic applies. Other inputs do not gain interruption ownership. A supported intentional interruption alone is not obstruction. |
 | Tailwind is locked out; door is confirmed closed | Show Closed and lockout independently. A qualifying new physical button/keypad request may retract the bolt and pulse under the normal checks. Primary Tailwind requests remain held. |
-| Tailwind is locked out; prior failure left position uncertain | Continue read-only observation. Do not assume a recovery pulse's direction. The lockout exception does not override the uncertain-position hold. |
+| Tailwind is locked out; prior movement failure left position uncertain | A fresh physical retry may request one pulse only when both lockout permissions and the manual recovery checks pass. No direction is inferred and no pulse is automatic. |
 | Bolt prevented opening and door stayed in closed-sensor range | Stable closure can correct the display to Closed. An opening fault is not automatically erased merely by closure. A qualifying explicit physical recovery during lockout can begin a fresh checked opening; unrelated bolt faults stay held. |
 | A physical pulse appears to fix the door | Read Tailwind again. Do not clear lockout from the pulse or acknowledgement alone. |
 | Door eventually closes after timeout | Require fresh stable closed feedback and consistency checks; publish Closed/Closed. Do not automatically bolt during fault recovery. |
@@ -144,3 +144,8 @@ References:
 - [First-hand Stopped rendering report](https://github.com/mongoose-os-apps/shelly-homekit/issues/1334)
 - [Tailwind lockout guidance](https://gotailwind.zendesk.com/hc/en-us/articles/360020903011-The-door-says-LOCKED-OUT-Tailwind-doesn-t-open-or-close-the-door-How-do-I-fix-it)
 - [Tailwind local API](https://github.com/Scott--R/Tailwind_Local_Control_API)
+
+## Physical retry
+
+See [manual recovery](manual-recovery.md) for fresh-input retry after movement
+failures, rejected-PIN closure guards, and behavior with one or two endpoint sensors.

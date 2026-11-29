@@ -97,7 +97,7 @@ export class CoordinatorRuntime {
           this.state.faults[p.id] = fault; this.event(p.id, 'fault-recorded', fault.reason); await this.save();
         };
         entry.engine = engine; entry.hardware = hw; entry.router = new InputRouter(engine, p.inputs, this.clock);
-        entry.router.inhibited = () => this.stopped || this.changing || Boolean(this.state.maintenance) || Boolean(entry.job) || Date.now() < (entry.restartingUntil ?? 0);
+        entry.router.inhibited = () => !this.current(entry) || this.changing || Boolean(entry.job) || Date.now() < (entry.restartingUntil ?? 0);
         await this.initializeEntry(entry, acknowledge);
         this.schedule(entry);
       } catch (error) { entry.held = error instanceof Fault ? error.message : 'controller_unavailable'; }
@@ -162,7 +162,12 @@ export class CoordinatorRuntime {
       revision: this.state.revision };
     status.canRecover = enabled && configurationValid && !this.stopped && !this.storageFault && !this.changing && !this.state.maintenance &&
       !sample?.busy && !e.initializing && Boolean(sample?.fault || sample?.unavailable || e.held && e.held !== 'checking-devices');
-    status.health = controllerHealth(status); return status;
+    status.health = controllerHealth(status);
+    if (e.profile.inputs.some(input => e.router?.context(input.id).mode === 'recovery' && e.router.context(input.id).eligible)) {
+      status.health = { title: 'Manual retry available', code: sample.fault,
+        detail: 'Movement did not complete. A fresh physical button or keypad action can request one relay pulse after device checks. Closure must be confirmed before locking.' };
+    }
+    return status;
   }
   inventory() { return inventory(this.configuration).map(row => ({ ...row, status: this.status(row.id) })); }
   routing(id) { const e = this.entry(id); return { ...routingInventory(e.profile), runtimeEnabled: this.status(id).actuationEnabled }; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Allow a fresh physical button/keypad retry after eligible movement timeouts or reversals, with one checked relay pulse and stable closure before bolting.
+- Reject invalid keypad entries at confirmed closure, including fresh checks before unlock and relay actuation. Preserve hardware, storage, sensor and ambiguous-write holds.
+- Show Manual retry available for eligible controls and document recovery with closed-only or two-endpoint feedback.
+
 User-facing changes for `homebridge-gdoor-admin-controller`. GitHub releases use matching `vVERSION` tags. Development history and validation receipts are in [developer documentation](docs/developer/README.md).
 
 ## 0.4.56 — 2026-10-28

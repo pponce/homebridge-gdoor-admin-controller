@@ -1,3 +1,10 @@
+## 2026-11-29 — Physical movement recovery candidate
+
+Implementation, validation boundaries and next steps are recorded in
+[the recovery handoff](developer/PHYSICAL_RECOVERY_HANDOFF.md). Runtime behavior
+and fully-open sensor setup are described in [manual recovery](manual-recovery.md).
+No version change or deployment is included.
+
 ## 2026-10-28 — 0.4.56 Node runtime compatibility
 
 The owner reported that upgrading Homebridge from Node 24 to Node 26 left the

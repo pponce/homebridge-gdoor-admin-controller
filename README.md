@@ -14,6 +14,7 @@ Web admin can run without a "garage door" configured to use with the controller 
 
 - **Allows setup of a coordinated garage door in Apple Home.** Publishes a Garage Door accessory, with an optional separate Lock accessory for the bolt. Configure additional controllers for additional door-and-bolt pairs.
 - **Shared physical control rules.** HomeKit, supported buttons and switches, physical keypads, and the web keypad send requests through the same coordinator. Supported relay setups can use configurable stop/reverse behavior.
+- **Physical retry after incomplete movement.** A fresh button or physical keypad action can request one checked relay pulse after a movement timeout or reversal. Invalid PINs do not actuate a confirmed-closed door. See [manual recovery and fully-open sensors](docs/manual-recovery.md).
 - **Timing for your hardware.** Set opening and closing times, bolt delays, settling time, relay pulses, and timing overrides for individual controls. Feedback can use supported sensors or explicitly configured estimates.
 - **Persistent setup.** The saved Enabled setting survives Homebridge and child-bridge restarts. Current faults and device availability are shown separately. Startup checks current device state without replaying movement commands.
 - **deCONZ access administration web management console.** Manage named users and PINs, per-alarm permissions, allowed keypads, schedules, validity periods, and usage limits. Configure failed-PIN lockout protection and inspect access activity.
