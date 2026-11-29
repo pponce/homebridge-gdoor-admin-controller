@@ -51,8 +51,9 @@ the last read cannot be eliminated by this software.
    extension checks and settling. Successful completion clears the active fault;
    the previous fault remains in history.
 
-While an attempt is running, additional presses are discarded rather than
-queued. If closure is not confirmed before Movement timeout, the attempt ends
+There is no fixed limit on the number of manual retries. Each accepted fresh
+action authorizes one pulse. While an attempt is running, additional presses are
+discarded rather than queued. If closure is not confirmed before Movement timeout, the attempt ends
 with a movement fault and another fresh physical action may retry after rearming.
 Observation and page refresh never initiate a retry. If the door closes later
 through an independent control, normal read-only fault recovery applies and does

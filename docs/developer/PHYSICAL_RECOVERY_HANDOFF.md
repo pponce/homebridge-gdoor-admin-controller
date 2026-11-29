@@ -30,7 +30,11 @@ Base: d8d85322909721d3d3c102df433b699a13945c47 (0.4.56)
 50 focused tests passed across physical recovery, live input and pulse motor.
 The controller regression selection previously passed all 217 tests. Broader
 local testing is limited by unavailable npm dependencies; registry access is
-blocked in this workspace. Hosted CI must validate the full suite and UI checks.
+blocked in this workspace. Hosted CI passed all eight jobs for implementation commit
+c38c17abd75139e41e33894996fef7c694d489e4: full unit/protocol and package checks
+on Node 22/24/26.13.0, three Homebridge smoke combinations, and browser/config-UI
+checks on Node 24/26.13.0. Run: https://github.com/pponce/homebridge-gdoor-admin-controller/actions/runs/46208085981.
+Draft PR: https://github.com/pponce/homebridge-gdoor-admin-controller/pull/17.
 No physical hardware, installed service or npm publication was changed.
 
 A pulse may close, stop or open farther when only not-closed is established.
@@ -41,7 +45,7 @@ sensor-reporting delay or external movement after the last read remains a limit.
 
 ## Exact next steps
 
-1. Review the branch and its hosted checks; resolve any failures before release.
+1. Review draft PR #17; all eight hosted checks passed for the implementation commit.
 2. With a person present, validate normal controls, supervised reversal/retry,
    closure races, bolt sequencing and repeated-input behavior.
 3. Obtain publication authorization before preparing an npm release/update.
