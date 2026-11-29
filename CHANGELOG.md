@@ -1,10 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.4.57 — 2026-11-29
+
+### Physical control recovery
 
 - Allow a fresh physical button/keypad retry after eligible movement timeouts or reversals, with one checked relay pulse and stable closure before bolting.
 - Reject invalid keypad entries at confirmed closure, including fresh checks before unlock and relay actuation. Preserve hardware, storage, sensor and ambiguous-write holds.
 - Show Manual retry available for eligible controls and document recovery with closed-only or two-endpoint feedback.
+
+Manual retries have no fixed count limit: each accepted fresh action requests one pulse. Additional presses during an active attempt are discarded until closure or the movement timeout. With closed-only feedback, the pulse can close, stop or open farther.
+
+See [manual recovery and fully-open sensors](docs/manual-recovery.md) for behavior and setup. Closure checks occur before unlock and motor output; sensor reads and hardware actuation are not atomic. Supervised physical validation is required before relying on recovery.
+
+### Validation
+
+- Implementation passed all eight hosted jobs: unit/protocol and package checks on Node 22, 24 and 26.13.0, three Homebridge smoke combinations, and browser/configuration checks on Node 24 and 26.13.0.
+- Includes closure-race, bolt sequencing, repeated-input, sensor failure and live keypad regression coverage.
+- Physical hardware validation remains outstanding.
 
 User-facing changes for `homebridge-gdoor-admin-controller`. GitHub releases use matching `vVERSION` tags. Development history and validation receipts are in [developer documentation](docs/developer/README.md).
 

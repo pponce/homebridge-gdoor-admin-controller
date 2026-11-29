@@ -48,7 +48,9 @@ sensor-reporting delay or external movement after the last read remains a limit.
 1. Review draft PR #17; all eight hosted checks passed for the implementation commit.
 2. With a person present, validate normal controls, supervised reversal/retry,
    closure races, bolt sequencing and repeated-input behavior.
-3. Obtain publication authorization before preparing an npm release/update.
+3. Version 0.4.57 GitHub release and owner-run npm publication were authorized.
+   Publish with scripts/publish-npm.sh pinned to the release commit; live
+   installation remains a separate step.
 4. When a fully-open sensor is installed, select and validate it through normal
    setup; test both endpoints, neither endpoint, sensor loss and conflict.
    Do not silently fall back to timer certainty when a required sensor fails.
