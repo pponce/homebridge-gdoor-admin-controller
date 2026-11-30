@@ -37,3 +37,13 @@ Verify the release workflow, provide the exact tagged commit to publish-npm.sh,
 then perform supervised physical validation of the reported sequence. Existing
 fault holds are not automatically erased by the source update. Installation and
 physical acceptance remain separate from source publication.
+
+## Hosted smoke-test scheduling
+
+The first release run passed unit/protocol jobs but two Homebridge smoke jobs
+hit settings/apply controller_busy during an idle observation. Runtime.apply
+checks assertIdle before consuming the review token or mutating settings.
+The smoke harness now retries only this explicit HTTP 409 controller_busy
+settings rejection for up to five seconds. Other errors, transport ambiguity
+and all hardware commands remain non-retried. Production code is unchanged by
+this test-harness correction. Re-run full hosted checks for the release commit.

@@ -75,9 +75,18 @@ async function main() {
     assert.equal((await response.json()).probe.compatible, true);
     assert.deepEqual(hardware.state.writes, []);
     const management = async (endpoint, body) => {
-      const response = await fetch(origin + endpoint, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer '+identity.token, 'X-Coordinator-Status':'detailed', ...(body?{'Content-Type':'application/json'}:{}) }, ...(body?{body:JSON.stringify({instanceId:identity.instanceId,...body})}:{}), signal:AbortSignal.timeout(10000) });
-      const value = await response.json();
-      assert.ok(response.ok, endpoint+' returned '+response.status+': '+JSON.stringify(value)); return value;
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const response = await fetch(origin + endpoint, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer '+identity.token, 'X-Coordinator-Status':'detailed', ...(body?{'Content-Type':'application/json'}:{}) }, ...(body?{body:JSON.stringify({instanceId:identity.instanceId,...body})}:{}), signal:AbortSignal.timeout(10000) });
+        const value = await response.json();
+        // Settings apply rejects before consuming its review token or mutating
+        // state when an idle observation is in flight. Retry only that explicit
+        // rejection; never replay a hardware command or an ambiguous response.
+        if (endpoint === '/v1/settings/apply' && response.status === 409 && value.error === 'controller_busy' && Date.now() < deadline) {
+          await sleep(100); continue;
+        }
+        assert.ok(response.ok, endpoint+' returned '+response.status+': '+JSON.stringify(value)); return value;
+      }
     };
     const id=platform.controllers[0].id;const endpoint='/v1/controllers/'+id;
     const enabled=await management(endpoint+'/commission',{revision:1,previousControllerStopped:true,physicalSetupReviewed:true,recover:false});assert.equal(enabled.status.actuationEnabled,true);
