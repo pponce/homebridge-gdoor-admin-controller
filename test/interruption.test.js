@@ -219,3 +219,58 @@ test('keypad interruption requires disarmed confirmation and cannot interrupt an
   k.arm(); assert.equal((await k.offer('rejected')).result.phase, 'closed');
   assert.equal((await denied).accepted, false); assert.equal(f.state.pulses, 2);
 });
+
+for (const value of ['rejected', 'accepted-disarm']) test(`beam reversal then fresh keypad ${value} closes and bolts before timeout`, async () => {
+  const f = fixture(); const k = keypadRouter(f); await f.engine.initialize(); k.arm();
+  await k.offer('accepted-disarm');
+  f.state.direction = null;
+  const started = f.state.now; let reversed = false; let retried = false; let retry;
+  f.hook((e, s) => {
+    if (!reversed && s.now >= started + 150) {
+      reversed = true; s.direction = 'opening'; // OEM beam reversal, no controller pulse.
+    }
+    if (reversed && !retried && s.now >= started + 400 && e.interruptionAllowed) {
+      retried = true; s.direction = null; // Open endpoint; opener beeps have ended.
+      s.closeAt = s.now + 250;
+      k.arm(); retry = k.offer(value);
+    }
+  });
+  k.arm(); const result = await k.offer('rejected');
+  assert.equal((await retry).accepted, true);
+  assert.equal(result.result.fault, null);
+  assert.equal(result.result.phase, 'closed');
+  assert.equal(f.state.locked, true);
+  assert.equal(f.state.pulses, 3, 'open, initial close, one explicit retry only');
+  const locks = f.state.writes.filter(([kind, value]) => kind === 'bolt' && value);
+  assert.equal(locks.length, 1); assert.ok(locks[0][2] >= f.state.closeAt + 100);
+  assert.equal(f.state.journal.fault, false);
+  f.hook(() => {}); k.arm(); const before = f.state.pulses;
+  assert.equal((await k.offer('rejected')).accepted, false);
+  assert.equal(f.state.pulses, before);
+});
+
+test('unexpected closure during original opening still faults without bolting', async () => {
+  const f = fixture(); await f.engine.initialize();
+  f.hook((_e, s) => { if (s.now >= 250) { s.door = 'closed'; s.direction = null; } });
+  const result = await f.engine.execute('open', f.options);
+  assert.equal(result.fault, 'open_reversed');
+  assert.equal(f.state.writes.some(([kind, value]) => kind === 'bolt' && value), false);
+});
+
+for (const failure of ['sensor-loss', 'bolt-extended', 'unstable-closure']) test(`post-interruption closure retains ${failure} protection`, async () => {
+  const f = fixture('not-closed'); await f.engine.initialize(); let requested = false; let arrived = false;
+  f.hook((e, s) => {
+    if (!requested && e.interruptionAllowed) { requested = true; e.requestInterruption(); }
+    if (s.pulses === 2) {
+      if (!arrived) {
+        arrived = true; s.direction = null; s.door = 'closed';
+        if (failure === 'sensor-loss') s.outage = true;
+        if (failure === 'bolt-extended') s.locked = true;
+      } else if (failure === 'unstable-closure' && e.state.phase === 'closing') s.door = 'not-closed';
+    }
+  });
+  const result = await f.engine.execute('close', f.options);
+  assert.equal(result.fault, failure === 'sensor-loss' ? 'door_read_failed' : failure === 'bolt-extended' ? 'bolt_extended_during_open' : 'closed_confirmation_timeout');
+  assert.equal(f.state.pulses, 2);
+  assert.equal(f.state.writes.some(([kind, value]) => kind === 'bolt' && value), false);
+});

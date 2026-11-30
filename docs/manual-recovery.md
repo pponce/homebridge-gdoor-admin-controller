@@ -93,3 +93,18 @@ There is no new assumption about bolt position or infrared-beam status.
 Validate normal opening/closing, a supervised reversal, partial stopping,
 fresh-button and invalid-PIN retry, closure during a pending keypad event,
 sensor loss/conflict, and bolt sequencing before relying on a new installation.
+
+## A retry during an active close attempt
+
+With interruption enabled for the same physical input, a fresh action can pulse
+the opener while its original close attempt is still active. An opener may have
+already reversed independently after a beam obstruction, so that pulse can
+result in closing even though the controller expects reopening. If closed
+feedback arrives after the acknowledged pulse, the controller completes its
+normal stable-closure and bolt checks under the existing movement deadline.
+It does not send another motor pulse. Opening that returns to closed without
+such a close-interruption action still reports a reversal fault.
+
+This behavior also uses configured two-endpoint feedback. Missing or conflicting
+feedback and failed or ambiguous actuator writes remain faults. The controller
+cannot use opener beeps to decide whether its own operation has finished.

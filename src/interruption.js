@@ -21,6 +21,7 @@ export async function followInterruptedTravel(engine, direction, departing = fal
   const started = e.clock.now(); const deadline = started + e.timing.motionTimeoutMs;
   if (!departing) e.travel.start(direction, started);
   await e.motorCommand(direction === 'opening' ? 'open' : 'close', checked);
+  let closureAfterCloseInterruption = false;
   let completion = null; let retractPending = checked?.retractionRequestedAt ?? null;
   for (;;) {
     const s = await e.read(); const now = e.clock.now();
@@ -37,8 +38,12 @@ export async function followInterruptedTravel(engine, direction, departing = fal
       e.travel.advance(now);
       if (s.door === 'closed') {
         e.admitInterruption(false);
-        requireValue(direction === 'closing', 'open_reversed');
-        if (retractPending === null) { e.travel = null; return { closed: true, deadline }; }
+        requireValue(direction === 'closing' || closureAfterCloseInterruption, 'open_reversed');
+        if (retractPending === null) {
+          e.travel = null;
+          e.update({ phase: 'closing', target: 'closed', openEstimated: false, closeEstimated: false });
+          return { closed: true, deadline };
+        }
       } else {
         if (direction === 'opening' && completion === null) completion = now + e.travel.total - e.travel.progress +
           (e.travel.interrupted ? e.timing.interruptedOpenMarginMs : 0);
@@ -57,6 +62,10 @@ export async function followInterruptedTravel(engine, direction, departing = fal
           // Retain downward travel through command completion. This conservatively
           // includes the pulse/release interval; no upward progress is credited
           // during relay checks, delivery or cleanup. Physical position is unknown.
+          // The opener may already have reversed independently. The acknowledged
+          // explicit pulse can therefore close it. Let physical closure return
+          // to the caller's stable-close and bolt checks, without another pulse.
+          closureAfterCloseInterruption = true;
           direction = 'opening'; e.travel.interrupted = true;
           e.travel.start(direction, e.clock.now());
           e.update({ phase: 'opening', target: 'open' }); completion = null;
@@ -81,6 +90,7 @@ async function followSensorTravel(e, direction, checked) {
   e.update({ phase: direction, target: direction === 'opening' ? 'open' : 'closed', openEstimated: false, closeEstimated: false });
   const deadline = e.clock.now() + e.timing.motionTimeoutMs;
   let departed = false;
+  let closureAfterCloseInterruption = false;
   let retractPending = checked?.retractionRequestedAt ?? null;
   await e.motorCommand(direction === 'opening' ? 'open' : 'close', checked);
   for (;;) {
@@ -92,6 +102,11 @@ async function followSensorTravel(e, direction, checked) {
         requireValue(now - retractPending < e.timing.boltTimeoutMs, 'bolt_retract_timeout');
       } else { requireValue(e.isRetracted(s), 'bolt_retract_confirmation_lost'); retractPending = null; }
     } else requireValue(e.isRetracted(s), 'bolt_extended_during_open');
+    if (closureAfterCloseInterruption && s.door === 'closed') {
+      e.admitInterruption(false); e.partialOwner = null;
+      e.update({ phase: 'closing', target: 'closed', openEstimated: false, closeEstimated: false });
+      return { closed: true, deadline };
+    }
     requireValue(['closed', 'open', 'not-closed', direction].includes(s.door),
       direction === 'opening' ? 'open_reversed' : 'close_reversed');
     const start = direction === 'opening' ? 'closed' : 'open';
@@ -118,6 +133,7 @@ async function followSensorTravel(e, direction, checked) {
           e.update({ phase: 'stopped-estimated', target: null, openEstimated: false, closeEstimated: false });
           return { closed: false };
         }
+        closureAfterCloseInterruption = true;
         direction = 'opening'; departed = true;
         e.update({ phase: 'opening', target: 'open' });
       }

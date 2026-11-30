@@ -1,3 +1,7 @@
+## 2026-11-29 — 0.4.58 closure after physical interruption
+
+See [the implementation handoff](developer/CLOSURE_RETRY_HANDOFF.md) for reproduction, validation and release scope.
+
 ## 2026-11-29 — Physical movement recovery candidate
 
 Implementation, validation boundaries and next steps are recorded in

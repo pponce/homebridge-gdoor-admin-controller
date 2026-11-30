@@ -207,3 +207,18 @@ test('relay interruption with selected contacts accepts native direction but wai
   assert.equal(interrupted,true);assert.equal(result.phase,'open');assert.equal(result.openEstimated,false);
   assert.ok(f.m.now>=200);assert.equal(f.engine.travel,null);assert.equal(f.m.locked,false);
 });
+
+test('two-endpoint feedback confirms closure after an explicit close interruption before bolting', async () => {
+  const f = engineFixture('open'); await f.engine.initialize(); let requested = false; let closedAt;
+  f.tick(m => {
+    const pulses = m.writes.filter(([kind, active]) => kind === 'relay' && active).length;
+    m.position = 'between';
+    if (!requested && f.engine.interruptionAllowed) { requested = true; f.engine.requestInterruption(); }
+    if (pulses === 2) { m.position = 'closed'; m.direction = null; closedAt ??= m.now; }
+  });
+  const result = await f.engine.execute('close', f.options);
+  assert.equal(result.fault, null); assert.equal(result.phase, 'closed'); assert.equal(result.target, 'closed');
+  assert.equal(f.m.locked, true); assert.ok(f.m.now >= closedAt + 30);
+  assert.equal(f.m.writes.filter(([kind, active]) => kind === 'relay' && active).length, 2);
+  assert.equal(f.m.writes.filter(([kind, active]) => kind === 'bolt' && active).length, 1);
+});

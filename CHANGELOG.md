@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.58 — 2026-11-29
+
+- Complete the normal stable-closure and bolt-locking sequence when a fresh physical interruption of a close attempt results in actual closure, even if the controller expected reopening. Works with closed-only and two-endpoint sensor feedback.
+- Preserve unexpected-opening-reversal faults, invalid-PIN-at-closed protection, sensor availability checks, bolt retraction checks, bounded relay cleanup and the existing movement deadline. No automatic extra motor pulse is sent.
+- Add regression coverage for an independent beam reversal followed by accepted or rejected keypad input, unstable closure, sensor loss, bolt conflicts and two-endpoint feedback.
+
+See [manual recovery](docs/manual-recovery.md). The controller cannot observe the infrared beam or infer physical direction from a relay pulse. Stable closed-sensor confirmation and the normal bolt checks are required before locking. Automated checks cover the sequence; supervised hardware validation remains necessary.
+
 ## 0.4.57 — 2026-11-29
 
 ### Physical control recovery
